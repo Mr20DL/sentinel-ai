@@ -37,7 +37,7 @@ _PROVIDER_DEFAULTS: dict[str, tuple[str, str | None]] = {
     ),
     "openrouter": ("", "https://openrouter.ai/api/v1"),
     "ollama": ("llama3.1", "http://localhost:11434/v1"),
-    "openai": ("gpt-4o-mini", None),
+    "openai": ("gpt-4o-mini", None),    
 }
 _PROVIDER_KEY_ENV = {
     "groq": "GROQ_API_KEY",
@@ -46,11 +46,15 @@ _PROVIDER_KEY_ENV = {
     "openai": "OPENAI_API_KEY",
     "ollama": "OLLAMA_API_KEY",
 }
+
+# Lista blanca de estrategias de Structured Output aceptadas desde configuración.
+# Evita pasar al adaptador un método desconocido o no contemplado por el proyecto.
 _ALLOWED_STRUCTURED_METHODS = {"function_calling", "json_mode", "json_schema"}
 
 
 @dataclass(frozen=True)
 class LLMSettings:
+# Agrupa los parámetros necesarios para construir el adaptador de diagnóstico LLM.
     provider: str
     model: str
     api_key: str
@@ -116,6 +120,8 @@ def _env_int(name: str, default: int) -> int:
 
 
 def _load_llm_settings() -> LLMSettings:
+    # Lee proveedor, método estructurado, timeout y reintentos desde variables
+    # de entorno. Valida los valores antes de construir el adaptador.
     provider = os.getenv("SENTINEL_LLM_PROVIDER", "heuristic").strip().lower()
     structured_method = (
         os.getenv("SENTINEL_LLM_STRUCTURED_METHOD", "function_calling").strip().lower()
@@ -126,7 +132,7 @@ def _load_llm_settings() -> LLMSettings:
             "function_calling, json_mode or json_schema"
         )
     timeout = _env_float("SENTINEL_LLM_TIMEOUT", 30.0)
-    max_retries = _env_int("SENTINEL_LLM_MAX_RETRIES", 2)
+    max_retries = _env_int("SENTINEL_LLM_MAX_RETRIES", 0)
     if timeout <= 0:
         raise ValueError("SENTINEL_LLM_TIMEOUT must be greater than zero")
     if max_retries < 0:
