@@ -232,6 +232,12 @@ def test_invalid_structured_method_is_rejected(monkeypatch):
         _load_llm_settings()
 
 
+def test_llm_http_retries_default_to_zero(monkeypatch):
+    _clear_llm_env(monkeypatch)
+
+    assert _load_llm_settings().max_retries == 0
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [
