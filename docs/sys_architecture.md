@@ -18,7 +18,7 @@ no conoce FastAPI, QStash, Neon, Langfuse ni ningún SDK de infraestructura.
 |                              DOMINIO (src/domain)                                |
 |                                                                                  |
 |  state.py: TelemetryEvent, AnomalyAnalysisOutput, RootCauseReport, EventSnapshot  |
-|  graph.py: StateGraph + MemorySaver + enrutamiento condicional                    |
+|  graph.py: StateGraph + checkpointer inyectado (MemorySaver/PostgresSaver) + routing                    |
 |  nodes.py: ingestion -> analysis -> context -> response                           |
 |  diagnosis.py: reportes heuristicos de respaldo                                   |
 +----------------------------------------+-----------------------------------------+
@@ -146,11 +146,11 @@ reiniciar el proceso (`ADR-0014`).
 
 | Dato | Implementación por defecto | Opción de infraestructura |
 |---|---|---|
-| Checkpoints del grafo | `MemorySaver` | Persistencia distribuida pendiente |
+| Checkpoints del grafo | `MemorySaver` | `PostgresSaver` (Neon/`DATABASE_URL`) |
 | Incidentes históricos | `InMemoryRepository` | Neon PostgreSQL + pgvector |
 | Embeddings | Deshabilitados | Gemini Embeddings |
-| Feed del dashboard | `InMemoryEventFeed` | Almacenamiento compartido pendiente |
-| Rate limiting | En memoria por proceso | Redis o gateway dedicado |
+| Feed del dashboard | `InMemoryEventFeed` | `UpstashRedisEventFeed` (Redis REST) |
+| Rate limiting | En memoria por proceso | `UpstashRedisRateLimiter` (Redis REST) |
 | Cola OTLP | `InlineTelemetryQueue` | Upstash QStash |
 | Trazas | `NoopTracker` | Langfuse Cloud |
 | Diagnóstico | `HeuristicDiagnoser` | Groq, Gemini, OpenRouter, OpenAI, Ollama |
@@ -200,3 +200,5 @@ Si `DATABASE_URL` está configurado, `build_repository()` exige
 - [ADR-0013: Cola QStash](adr/0013-cola-qstash-ingesta-otel.md)
 - [ADR-0014: Dashboard operativo](adr/0014-dashboard-tiempo-real.md)
 - [ADR-0015: Rate limiting de ingesta](adr/0015-rate-limiting-ingesta.md)
+- [ADR-0016: Estado distribuido Redis](adr/0016-estado-distribuido-upstash-redis.md)
+- [ADR-0017: Checkpoints PostgresSaver](adr/0017-checkpoints-postgres-saver.md)

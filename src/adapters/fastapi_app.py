@@ -2,6 +2,7 @@ import logging
 import os
 import secrets
 import uuid
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 from src.adapters.dashboard_page import DASHBOARD_HTML
 from src.adapters.otel_ingestion import OtelLogNormalizer
 from src.composition import (
+    build_checkpointer,
     build_dedup_store,
     build_event_feed,
     build_rate_limiter,
@@ -23,10 +25,20 @@ from src.domain.state import TelemetryEvent
 
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global engine
+    with build_checkpointer() as checkpointer:
+        engine = create_sentinel_graph(checkpointer=checkpointer)
+        yield
+
+
 app = FastAPI(
     title="SentinelAI",
     version="0.1.0",
     description="Plataforma de observabilidad autónoma (motor agéntico LangGraph).",
+    lifespan=lifespan,
 )
 
 engine = create_sentinel_graph()
@@ -85,9 +97,7 @@ def _verify_ingest_key(
 
 
 def _verify_dashboard_auth(
-    credentials: Annotated[
-        HTTPBasicCredentials | None, Depends(dashboard_security)
-    ] = None,
+    credentials: Annotated[HTTPBasicCredentials | None, Depends(dashboard_security)] = None,
 ) -> None:
     username = os.getenv("SENTINEL_DASHBOARD_USER", "").strip()
     password = os.getenv("SENTINEL_DASHBOARD_PASSWORD", "").strip()
@@ -98,12 +108,8 @@ def _verify_dashboard_auth(
 
     valid = (
         credentials is not None
-        and secrets.compare_digest(
-            credentials.username.encode("utf-8"), username.encode("utf-8")
-        )
-        and secrets.compare_digest(
-            credentials.password.encode("utf-8"), password.encode("utf-8")
-        )
+        and secrets.compare_digest(credentials.username.encode("utf-8"), username.encode("utf-8"))
+        and secrets.compare_digest(credentials.password.encode("utf-8"), password.encode("utf-8"))
     )
     if not valid:
         raise HTTPException(

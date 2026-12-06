@@ -18,6 +18,7 @@ from src.composition import (
     _load_embedding_settings,
     _load_llm_settings,
     _load_queue_settings,
+    build_checkpointer,
     build_dedup_store,
     build_diagnosis_adapter,
     build_embedding_adapter,
@@ -37,6 +38,7 @@ _ENV_VARS = (
     "SENTINEL_LLM_STRUCTURED_METHOD",
     "SENTINEL_LLM_TIMEOUT",
     "SENTINEL_LLM_MAX_RETRIES",
+    "SENTINEL_CHECKPOINTER_PROVIDER",
     "GROQ_API_KEY",
     "GEMINI_API_KEY",
     "OPENROUTER_API_KEY",
@@ -587,3 +589,72 @@ def test_database_url_with_gemini_builds_postgres_repository(monkeypatch):
     repository = build_repository()
 
     assert isinstance(repository, PostgresIncidentRepository)
+
+
+def test_default_checkpointer_is_memory(monkeypatch):
+    _clear_llm_env(monkeypatch)
+
+    with build_checkpointer() as checkpointer:
+        from langgraph.checkpoint.memory import MemorySaver
+
+        assert isinstance(checkpointer, MemorySaver)
+
+
+def test_postgres_checkpointer_requires_database_url(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SENTINEL_CHECKPOINTER_PROVIDER", "postgres")
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        with build_checkpointer():
+            pass
+
+
+def test_unknown_checkpointer_provider_is_rejected(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SENTINEL_CHECKPOINTER_PROVIDER", "sqlite")
+
+    with pytest.raises(ValueError, match="SENTINEL_CHECKPOINTER_PROVIDER"):
+        with build_checkpointer():
+            pass
+
+
+def test_postgres_checkpointer_uses_postgres_saver(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SENTINEL_CHECKPOINTER_PROVIDER", "postgres")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://example/test")
+
+    events = {}
+
+    class _FakeSaver:
+        def setup(self):
+            events["setup"] = True
+
+    class _FakeManager:
+        def __enter__(self):
+            events["enter"] = True
+            return _FakeSaver()
+
+        def __exit__(self, exc_type, exc, tb):
+            events["exit"] = True
+            return False
+
+    class _FakePostgresSaver:
+        @staticmethod
+        def from_conn_string(conn_string):
+            events["conn"] = conn_string
+            return _FakeManager()
+
+    monkeypatch.setattr(
+        "langgraph.checkpoint.postgres.PostgresSaver",
+        _FakePostgresSaver,
+    )
+
+    with build_checkpointer() as checkpointer:
+        assert isinstance(checkpointer, _FakeSaver)
+
+    assert events == {
+        "conn": "postgresql://example/test",
+        "enter": True,
+        "setup": True,
+        "exit": True,
+    }

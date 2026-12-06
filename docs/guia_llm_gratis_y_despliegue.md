@@ -719,8 +719,9 @@ SENTINEL_REDIS_TIMEOUT=5
 - Las metricas y trazas OTLP quedan para una siguiente iteracion.
 - Sin Redis, la deduplicacion y el feed son por proceso; configura Upstash Redis para
   compartirlos entre varias instancias.
-- Los checkpoints de LangGraph siguen en `MemorySaver`; la persistencia con
-  `PostgresSaver` queda para una siguiente iteracion.
+- Los checkpoints de LangGraph usan `MemorySaver` por defecto. Con
+  `SENTINEL_CHECKPOINTER_PROVIDER=postgres` y `DATABASE_URL`, se persisten con
+  `PostgresSaver` (Neon). `render.yaml` lo activa por defecto en el servicio.
 - El demo no corre en Render Free. Para la evidencia, ejecutalo localmente y captura la
   respuesta del endpoint y los logs del Collector.
 - Si el Collector no conecta, confirma que SentinelAI escucha en `0.0.0.0`, que el
@@ -746,6 +747,8 @@ SENTINEL_REDIS_TIMEOUT=5
 - [ ] Exceder `SENTINEL_RATE_LIMIT_PER_MINUTE` devuelve `429` con `Retry-After: 60`.
 - [ ] Si `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN` estan definidos, el rate
       limiting, la deduplicacion y el feed sobreviven a un reinicio del servicio.
+- [ ] Si `SENTINEL_CHECKPOINTER_PROVIDER=postgres`, el servicio arranca en Render y
+      `PostgresSaver` crea/reutiliza sus tablas en `DATABASE_URL`.
 - [ ] Puedes explicar que Neon/pgvector, Gemini Embeddings, la ingesta OTel Demo, el
-      dashboard y el rate limiting estan activos, y que QStash, Langfuse y Redis quedan
+      dashboard, el rate limiting y Redis estan activos, y que QStash y Langfuse quedan
       opt-in.

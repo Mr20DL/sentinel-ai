@@ -1,7 +1,8 @@
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, Literal, cast
 from urllib.parse import urlparse
 
 from src.adapters.console_notifier import ConsoleNotifier
@@ -95,6 +96,12 @@ class RedisSettings:
     timeout: float
 
 
+@dataclass(frozen=True)
+class CheckpointerSettings:
+    provider: Literal["memory", "postgres"]
+    database_url: str
+
+
 def _env_float(name: str, default: float) -> float:
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -113,6 +120,37 @@ def _env_int(name: str, default: int) -> int:
         return int(raw)
     except ValueError as exc:
         raise ValueError(f"{name} must be a valid integer") from exc
+
+
+def _load_checkpointer_settings() -> CheckpointerSettings:
+    provider = os.getenv("SENTINEL_CHECKPOINTER_PROVIDER", "memory").strip().lower()
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if provider in {"", "memory"}:
+        return CheckpointerSettings(provider="memory", database_url=database_url)
+    if provider != "postgres":
+        raise ValueError(
+            f"Unsupported SENTINEL_CHECKPOINTER_PROVIDER: {provider}. Use 'memory' or 'postgres'."
+        )
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is required when SENTINEL_CHECKPOINTER_PROVIDER=postgres")
+    return CheckpointerSettings(provider="postgres", database_url=database_url)
+
+
+@contextmanager
+def build_checkpointer() -> Iterator[Any]:
+    """Build the graph checkpointer. Memory is default; Postgres is opt-in."""
+    settings = _load_checkpointer_settings()
+    if settings.provider == "memory":
+        from langgraph.checkpoint.memory import MemorySaver
+
+        yield MemorySaver()
+        return
+
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    with PostgresSaver.from_conn_string(settings.database_url) as saver:
+        saver.setup()
+        yield saver
 
 
 def _load_llm_settings() -> LLMSettings:
@@ -339,8 +377,7 @@ def _load_notifier_settings() -> NotifierSettings:
     webhook_url = os.getenv("SENTINEL_NOTIFIER_WEBHOOK_URL", "").strip()
     if not webhook_url:
         raise RuntimeError(
-            "SENTINEL_NOTIFIER_WEBHOOK_URL is required when "
-            "SENTINEL_NOTIFIER_PROVIDER=webhook"
+            "SENTINEL_NOTIFIER_WEBHOOK_URL is required when SENTINEL_NOTIFIER_PROVIDER=webhook"
         )
     parsed = urlparse(webhook_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:

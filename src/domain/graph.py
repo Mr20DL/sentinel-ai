@@ -1,6 +1,6 @@
 from contextlib import suppress
+from typing import Any
 
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 
 from src.composition import build_default_components
@@ -40,7 +40,7 @@ def _is_terminal_step(name: str, result: dict) -> bool:
 
 def create_sentinel_graph(
     components: dict | None = None,
-    checkpointer: MemorySaver | None = None,
+    checkpointer: Any = None,
 ):
     components = components or build_default_components()
     repository = components["repository"]
@@ -93,6 +93,8 @@ def create_sentinel_graph(
     workflow.add_edge("response_node", END)
 
     if checkpointer is None:
+        from langgraph.checkpoint.memory import MemorySaver
+
         checkpointer = MemorySaver()
     return workflow.compile(checkpointer=checkpointer)
 
