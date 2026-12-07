@@ -1,7 +1,11 @@
 import math
 from contextlib import suppress
 
-from src.domain.diagnosis import build_heuristic_report, build_normal_report
+from src.domain.diagnosis import (
+    DiagnosisError,
+    build_heuristic_report,
+    build_normal_report,
+)
 from src.domain.state import (
     AgentState,
     AnomalyAnalysisOutput,
@@ -17,6 +21,7 @@ _CRITICAL_LEVELS = {"ERROR", "CRITICAL", "FATAL"}
 
 def _safe_metric(value: float | int | str | None, default: float = 0.0) -> float:
     """Convert a telemetry metric to a finite non-negative float."""
+    #Limpiar y asegurar que las métricas numéricas sean válidas antes de evaluarlas.
     if value is None:
         return default
     try:
@@ -30,6 +35,7 @@ def _safe_metric(value: float | int | str | None, default: float = 0.0) -> float
 
 def sanitize_event(event: TelemetryEvent) -> tuple[bool, str, TelemetryEvent]:
     """Zero Trust: el ingestion_node es la frontera de confianza (ADR-0006)."""
+    # Aplicar seguridad (Zero Trust) en la entrada de datos para evitar payloads vacíos o corruptos.
     if not event.service_name or not event.message:
         return False, "Payload de telemetría vacío: evento rechazado en la frontera.", event
     cleaned = "".join(char for char in event.message if char.isprintable())
@@ -50,6 +56,7 @@ def sanitize_event(event: TelemetryEvent) -> tuple[bool, str, TelemetryEvent]:
 
 
 def create_ingestion_node(tracker: ObservabilityPort | None = None):
+    # puerta de entrada del flujo; recibe el evento crudo, lo limpia e inicia su rastreo.
     def ingestion_node(state: AgentState) -> dict:
         event = state["raw_event"]
         ok, note, sanitized_event = sanitize_event(event)
@@ -71,15 +78,14 @@ def create_ingestion_node(tracker: ObservabilityPort | None = None):
 
 
 def create_analysis_node():
+    # Evaluar mediante reglas si el evento representa una falla o anomalía.
     def analysis_node(state: AgentState) -> dict:
         event = state["raw_event"]
         cpu = _safe_metric(event.metrics.cpu)
         error_rate = _safe_metric(event.metrics.error_rate)
         level = event.log_level.upper()
 
-        is_anomaly = (
-            level in _CRITICAL_LEVELS or cpu >= 90.0 or error_rate >= 0.40
-        )
+        is_anomaly = level in _CRITICAL_LEVELS or cpu >= 90.0 or error_rate >= 0.40
         if level in _CRITICAL_LEVELS:
             score = 0.9
             reasoning = f"Log level '{event.log_level}' is critical/high severity."
@@ -122,12 +128,11 @@ def create_analysis_node():
 
 
 def create_context_node(repository: IncidentRepositoryPort):
+    # Buscar incidentes pasados similares para dar contexto (patrón RAG - Retrieval-Augmented Generation).
     def context_node(state: AgentState) -> dict:
         event = state["raw_event"]
         try:
-            history = repository.search_incidents(
-                event.service_name, event.message, limit=3
-            )
+            history = repository.search_incidents(event.service_name, event.message, limit=3)
             audit_entry = (
                 f"[ContextNode] Retrieved {len(history)} historical records "
                 f"for '{event.service_name}'."
@@ -147,6 +152,7 @@ def create_context_node(repository: IncidentRepositoryPort):
 
 
 def create_response_node(
+    # Generar el diagnóstico final, decidir la acción recomendada y enviar alertas si es necesario.
     notifier: NotifierPort | None = None,
     diagnoser: DiagnosisPort | None = None,
 ):
@@ -156,16 +162,20 @@ def create_response_node(
         output: AnomalyAnalysisOutput | None = state.get("anomaly_output")
 
         fallback_used = False
+        recovery_reason = ""
         if not is_anomaly:
             report = build_normal_report()
         elif diagnoser and output:
             try:
-                report = diagnoser.generate(
-                    event, output, state.get("historical_context", [])
-                )
-            except Exception:
+                report = diagnoser.generate(event, output, state.get("historical_context", []))
+            except DiagnosisError as exc:
                 report = build_heuristic_report(event, output)
                 fallback_used = True
+                recovery_reason = exc.reason_code
+            except Exception as exc:
+                report = build_heuristic_report(event, output)
+                fallback_used = True
+                recovery_reason = type(exc).__name__
         else:
             report = build_heuristic_report(event, output)
             fallback_used = diagnoser is not None
@@ -173,10 +183,7 @@ def create_response_node(
         notification_sent = False
         notification_entry = "[ResponseNode] No notification required."
         if is_anomaly and notifier:
-            message = (
-                f"[{event.service_name}] {report.root_cause} -> "
-                f"{report.recommended_action}"
-            )
+            message = f"[{event.service_name}] {report.root_cause} -> {report.recommended_action}"
             try:
                 notifier.send("ops-oncall", message)
                 notification_sent = True
@@ -188,7 +195,10 @@ def create_response_node(
                 )
 
         audit_entry = (
-            "[ResponseNode] Diagnosis provider unavailable; heuristic fallback used."
+            (
+                "[ResponseNode] Diagnosis recovery exhausted "
+                f"(reason={recovery_reason}); heuristic fallback used."
+            )
             if fallback_used
             else "[ResponseNode] Diagnosis and recommendation generated."
         )
