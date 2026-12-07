@@ -631,36 +631,40 @@ def test_postgres_checkpointer_uses_postgres_saver(monkeypatch):
     events = {}
 
     class _FakeSaver:
+        def __init__(self, conn):
+            events["conn"] = conn
+
         def setup(self):
             events["setup"] = True
 
-    class _FakeManager:
+    class _FakePool:
+        @staticmethod
+        def check_connection(conn):
+            events.setdefault("check", conn)
+
+        def __init__(self, **kwargs):
+            events["pool"] = kwargs
+
         def __enter__(self):
             events["enter"] = True
-            return _FakeSaver()
+            return self
 
         def __exit__(self, exc_type, exc, tb):
             events["exit"] = True
             return False
 
-    class _FakePostgresSaver:
-        @staticmethod
-        def from_conn_string(conn_string):
-            events["conn"] = conn_string
-            return _FakeManager()
-
-    monkeypatch.setattr(
-        "langgraph.checkpoint.postgres.PostgresSaver",
-        _FakePostgresSaver,
-    )
+    monkeypatch.setattr("langgraph.checkpoint.postgres.PostgresSaver", _FakeSaver)
+    monkeypatch.setattr("psycopg_pool.ConnectionPool", _FakePool)
 
     with build_checkpointer() as checkpointer:
         assert isinstance(checkpointer, _FakeSaver)
 
-    assert events == {
-        "conn": "postgresql://example/test",
-        "enter": True,
-        "setup": True,
-        "exit": True,
-    }
-
+    assert events["pool"]["conninfo"] == "postgresql://example/test"
+    assert events["pool"]["min_size"] == 1
+    assert events["pool"]["max_size"] == 5
+    assert events["pool"]["open"] is True
+    assert events["pool"]["check"].__name__ == "check_connection"
+    assert events["enter"] is True
+    assert events["setup"] is True
+    assert isinstance(events["conn"], _FakePool)
+    assert events["exit"] is True

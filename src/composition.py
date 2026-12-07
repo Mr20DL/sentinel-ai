@@ -149,8 +149,18 @@ def build_checkpointer() -> Iterator[Any]:
         return
 
     from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
 
-    with PostgresSaver.from_conn_string(settings.database_url) as saver:
+    with ConnectionPool(
+        conninfo=settings.database_url,
+        min_size=1,
+        max_size=5,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        check=ConnectionPool.check_connection,
+        open=True,
+    ) as pool:
+        saver = PostgresSaver(conn=pool)
         saver.setup()
         yield saver
 
