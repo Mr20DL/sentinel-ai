@@ -1,4 +1,4 @@
-import pytest
+﻿import pytest
 
 from src.adapters.console_notifier import ConsoleNotifier
 from src.adapters.gemini_embeddings import GeminiEmbeddingAdapter
@@ -232,6 +232,11 @@ def test_invalid_structured_method_is_rejected(monkeypatch):
 
     with pytest.raises(ValueError, match="SENTINEL_LLM_STRUCTURED_METHOD"):
         _load_llm_settings()
+
+def test_llm_http_retries_default_to_zero(monkeypatch):
+    _clear_llm_env(monkeypatch)
+
+    assert _load_llm_settings().max_retries == 0
 
 
 @pytest.mark.parametrize(
@@ -658,3 +663,4 @@ def test_postgres_checkpointer_uses_postgres_saver(monkeypatch):
         "setup": True,
         "exit": True,
     }
+
