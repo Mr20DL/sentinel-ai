@@ -12,6 +12,7 @@ htmlcov
 .mypy_cache
 .ruff_cache
 tests
-docs
+docs/*
+!docs/c4/
 node_modules
 *.log
