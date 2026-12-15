@@ -14,6 +14,7 @@ RUN useradd --create-home --uid 10001 appuser
 COPY pyproject.toml uv.lock ./
 COPY src ./src
 COPY scripts ./scripts
+COPY docs ./docs
 
 RUN uv sync --frozen --no-dev
 

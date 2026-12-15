@@ -25,6 +25,7 @@ def test_root_endpoint_describes_service():
     assert body["otel_worker"] == "/internal/otel/process"
     assert body["dashboard"] == "/dashboard"
     assert body["dashboard_events"] == "/dashboard/events"
+    assert body["architecture"] == "/architecture"
 
 
 def test_dashboard_page_is_served():
@@ -33,6 +34,50 @@ def test_dashboard_page_is_served():
     assert response.status_code == 200
     assert "SentinelAI" in response.text
     assert "/dashboard/events?limit=50" in response.text
+    assert "/dashboard/simulate" in response.text
+    assert "Simular incidente" in response.text
+
+
+def test_architecture_endpoint_serves_c4_links():
+    response = client.get("/architecture")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["diagrams"]["context"] == "/architecture/context"
+    assert body["diagrams"]["containers"] == "/architecture/containers"
+    assert body["diagrams"]["components"] == "/architecture/components"
+
+
+def test_architecture_diagram_is_served():
+    response = client.get("/architecture/context")
+
+    assert response.status_code == 200
+    assert "image/svg+xml" in response.headers["content-type"]
+    assert "<svg" in response.text[:200].lower() or "<svg" in response.text.lower()
+
+
+def test_dashboard_simulate_creates_anomaly(monkeypatch):
+    feed = InMemoryEventFeed()
+    monkeypatch.setattr("src.adapters.fastapi_app.event_feed", feed)
+
+    response = client.post(
+        "/dashboard/simulate",
+        json={
+            "service_name": "payment-service",
+            "environment": "production",
+            "log_level": "CRITICAL",
+            "message": "Database connection timeout after 5000ms. Pool exhausted.",
+            "cpu": 95.5,
+            "error_rate": 0.45,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["is_anomaly"] is True
+    assert body["diagnosis"]["severity"] in {"critical", "major", "minor", "ok"}
+    assert body["diagnosis"]["runbook_steps"]
+    assert len(feed.recent(10)) == 1
 
 
 def test_dashboard_requires_basic_auth_when_configured(monkeypatch):

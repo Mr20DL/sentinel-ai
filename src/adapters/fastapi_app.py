@@ -3,13 +3,15 @@ import os
 import secrets
 import uuid
 from contextlib import asynccontextmanager
-from typing import Annotated
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from src.adapters.dashboard_page import DASHBOARD_HTML
 from src.adapters.otel_ingestion import OtelLogNormalizer
@@ -21,9 +23,19 @@ from src.composition import (
     build_telemetry_queue,
 )
 from src.domain.graph import create_sentinel_graph
-from src.domain.state import TelemetryEvent
+from src.domain.state import TelemetryEvent, TelemetryMetrics
 
 logger = logging.getLogger(__name__)
+_DOCS_DIR = Path(__file__).resolve().parents[2] / "docs"
+_C4_DIR = _DOCS_DIR / "c4"
+_DIAGRAMS = {
+    "context": ("Context Diagram - SentinelAI (Current).svg", "image/svg+xml"),
+    "containers": ("SentinelAI Containers Diagram (Current).svg", "image/svg+xml"),
+    "components": (
+        "Motor Agéntico Core (Worker _ Microservice)_ Component Diagram (Current).svg",
+        "image/svg+xml",
+    ),
+}
 
 
 @asynccontextmanager
@@ -153,6 +165,7 @@ def root() -> dict:
         "otel_worker": "/internal/otel/process",
         "dashboard": "/dashboard",
         "dashboard_events": "/dashboard/events",
+        "architecture": "/architecture",
         "docs": "/docs",
     }
 
@@ -176,6 +189,77 @@ def dashboard_events(limit: int = 50) -> JSONResponse:
     safe_limit = max(1, min(limit, 200))
     snapshots = event_feed.recent(safe_limit)
     return JSONResponse({"events": [snapshot.model_dump(mode="json") for snapshot in snapshots]})
+
+
+class DashboardEventRequest(BaseModel):
+    service_name: str = "payment-service"
+    environment: str = "production"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "FATAL"] = "CRITICAL"
+    message: str = "Database connection timeout after 5000ms. Pool exhausted."
+    cpu: float = 95.5
+    error_rate: float = 0.45
+
+
+def _build_dashboard_response(result: dict) -> dict:
+    anomaly_output = result.get("anomaly_output")
+    diagnosis = result.get("diagnosis")
+    return {
+        "trace_id": result.get("trace_id"),
+        "sanitization_ok": result.get("sanitization_ok"),
+        "is_anomaly": result.get("is_anomaly"),
+        "anomaly_score": result.get("anomaly_score"),
+        "anomaly_output": anomaly_output.model_dump() if anomaly_output else None,
+        "historical_context": result.get("historical_context", []),
+        "diagnosis": diagnosis.model_dump() if diagnosis else None,
+        "notification_sent": result.get("notification_sent"),
+        "audit_logs": result.get("audit_logs", []),
+    }
+
+
+@app.post(
+    "/dashboard/simulate",
+    dependencies=[Depends(_verify_dashboard_auth), Depends(_enforce_rate_limit)],
+)
+def dashboard_simulate(body: DashboardEventRequest) -> JSONResponse:
+    event = TelemetryEvent(
+        id=int(datetime.now(UTC).timestamp() * 1000) % 2_000_000_000,
+        service_name=body.service_name.strip() or "unknown-service",
+        environment=body.environment.strip() or "production",
+        timestamp=datetime.now(UTC),
+        log_level=body.log_level,
+        message=body.message.strip(),
+        metrics=TelemetryMetrics(cpu=body.cpu, error_rate=body.error_rate),
+    )
+    result = _process_event(event)
+    return JSONResponse(_build_dashboard_response(result))
+
+
+@app.get("/architecture")
+def architecture() -> JSONResponse:
+    return JSONResponse(
+        {
+            "title": "SentinelAI - Arquitectura",
+            "diagrams": {
+                key: f"/architecture/{key}" for key in _DIAGRAMS
+            },
+            "notes": [
+                "C4 Context/Container/Component diagrams served from docs/c4.",
+                "Demo uses /dashboard (UI), /events (API), /dashboard/simulate (UI action).",
+            ],
+        }
+    )
+
+
+@app.get("/architecture/{name}")
+def architecture_diagram(name: str) -> Response:
+    entry = _DIAGRAMS.get(name)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Diagram not found")
+    filename, media_type = entry
+    path = _C4_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Diagram file missing")
+    return Response(path.read_bytes(), media_type=media_type)
 
 
 @app.post(
